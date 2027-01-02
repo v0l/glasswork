@@ -18,7 +18,9 @@ LIB=$(find "$OUT/jni/$ABI" -name 'libandroid_hello.so' | head -1)
 "$BT/aapt2" link -o "$OUT/base.apk" --manifest "$PKG/AndroidManifest.xml" -I "$JAR"
 mkdir -p "$OUT/stage/lib/$ABI"
 cp "$LIB" "$OUT/stage/lib/$ABI/"
-(cd "$OUT/stage" && zip -q -r ../base.apk lib)
+bash "$PKG/build_pad_dex.sh" "$OUT/pad" >/dev/null
+cp "$OUT/pad/classes.dex" "$OUT/stage/classes.dex"
+(cd "$OUT/stage" && zip -q -r ../base.apk lib classes.dex)
 "$BT/zipalign" -f -p 4 "$OUT/base.apk" "$OUT/aligned.apk"
 "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out "$OUT/glasswork_hello.apk" "$OUT/aligned.apk"
 echo "$OUT/glasswork_hello.apk"

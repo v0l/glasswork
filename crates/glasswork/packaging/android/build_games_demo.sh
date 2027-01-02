@@ -22,12 +22,14 @@ CPP=$(find "$ANDROID_NDK_HOME"/toolchains/llvm/prebuilt/*/sysroot/usr/lib/"$ABI"
 mkdir -p "$OUT/stage/lib/$ABI"
 cp "$LIB" "$OUT/stage/lib/$ABI/"
 cp "$CPP" "$OUT/stage/lib/$ABI/"
+bash "$PKG/build_pad_dex.sh" "$OUT/pad" >/dev/null
 python3 - "$OUT" "$ABI" <<'PY'
 import os, sys, zipfile
 out, abi = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(out + '/base.apk', 'a') as z:
     for name in ('libgames_demo_android.so', 'libc++_shared.so'):
         z.write(out + '/stage/lib/' + abi + '/' + name, 'lib/' + abi + '/' + name)
+    z.write(out + '/pad/classes.dex', 'classes.dex')
 PY
 "$BT/zipalign" -f -p 4 "$OUT/base.apk" "$OUT/aligned.apk"
 "$BT/apksigner" sign --ks "$HOME/.android/debug.keystore" --ks-pass pass:android --out "$OUT/games_demo.apk" "$OUT/aligned.apk"

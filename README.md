@@ -42,6 +42,10 @@ A themeable wgpu UI toolkit for TV, tablet and kiosk apps: an instanced renderer
 
 A NativeActivity app gets composed text (emoji, CJK, swipe typing, autocorrect) when its APK includes `crates/glasswork/android/org/glasswork/text/TextBridge.kt` and its `WindowApp` returns `Ui::text_input` from `text_input`.
 
+## Android game pads
+
+Pad buttons and the D-pad reach `Controls` through winit. Sticks, analog triggers and the hat need the host Activity to be `org.glasswork.pads.GlassworkActivity` (a `NativeActivity` subclass that forwards joystick `MotionEvent` axes over JNI): `crates/glasswork/packaging/android/build_pad_dex.sh` compiles it to `classes.dex`, and both APK build scripts add that file. winit 0.30 drops joystick axes, so do not read the input queue beside winit.
+
 ## Firmware demo
 
 `examples/uefi_demo` draws a dashboard (line graph, bar graph, buttons, text input, slider) straight into a UEFI graphics framebuffer with `glasswork_soft`, no GPU and no OS. It is its own crate outside the workspace and needs nightly with `build-std`.

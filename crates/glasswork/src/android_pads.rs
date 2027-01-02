@@ -1,25 +1,95 @@
 #![allow(unsafe_code)]
 
+use std::sync::{Arc, Mutex};
+
+#[cfg(target_os = "android")]
+use jni::strings::JNIString;
+
 use glasswork_game::android_pads::AndroidPads;
 use glasswork_game::controls::Controls;
 use winit::event::{ElementState, WindowEvent};
 use winit::keyboard::{NativeKeyCode, PhysicalKey};
 
+type PadAxisQueue = Arc<Mutex<Vec<(i32, i32, f32)>>>;
+
+static PAD_AXIS_QUEUE: Mutex<Option<PadAxisQueue>> = Mutex::new(None);
+
+#[unsafe(no_mangle)]
+extern "C" fn Java_org_glasswork_pads_GlassworkActivity_onPadAxis(
+    _env: *mut std::ffi::c_void,
+    _this: *mut std::ffi::c_void,
+    device_id: std::os::raw::c_int,
+    axis: std::os::raw::c_int,
+    value: f32,
+) {
+    let Some(queue) = PAD_AXIS_QUEUE.lock().ok().and_then(|q| q.clone()) else {
+        return;
+    };
+    if let Ok(mut items) = queue.lock() {
+        items.push((device_id, axis, value));
+    }
+}
+
 #[cfg(any(target_os = "android", test))]
 pub struct AndroidPadInput {
     pads: AndroidPads,
     seen: Vec<String>,
+    queue: PadAxisQueue,
 }
 
 #[cfg(any(target_os = "android", test))]
 impl AndroidPadInput {
     #[cfg(target_os = "android")]
-    pub fn attach(_app: &winit::platform::android::activity::AndroidApp) -> Option<Self> {
+    pub fn attach(app: &winit::platform::android::activity::AndroidApp) -> Option<Self> {
+        let queue: PadAxisQueue = Arc::new(Mutex::new(Vec::new()));
+        install_axis_sink(app, &queue);
         log::info!("android pads attached, waiting for gamepad keys through winit");
         Some(AndroidPadInput {
             pads: AndroidPads::new(),
             seen: Vec::new(),
+            queue,
         })
+    }
+
+    pub fn feed_motion(&mut self, device_id: i32, axis: i32, value: f32) {
+        self.pads.motion(device_id, axis, value);
+    }
+
+    pub fn poll<A: Copy + PartialEq>(
+        &mut self,
+        players: &mut [Controls<A>],
+        slot: usize,
+    ) -> Vec<String> {
+        let pending: Vec<(i32, i32, f32)> = match self.queue.lock() {
+            Ok(mut items) => std::mem::take(&mut *items),
+            Err(_) => Vec::new(),
+        };
+        for (device_id, axis, value) in pending {
+            log::debug!("pad axis device {device_id} axis {axis} value {value}");
+            self.pads.motion(device_id, axis, value);
+        }
+        let lines = self.pads.drain_players(players, slot);
+        for line in &lines {
+            log::info!("{line}");
+        }
+        let names = self.pads.names();
+        if names != self.seen {
+            self.seen = names.clone();
+            log::info!("gamepads: {names:?}");
+        }
+        lines
+    }
+
+    fn drain<A: Copy + PartialEq>(&mut self, players: &mut [Controls<A>], slot: usize) {
+        let lines = self.pads.drain_players(players, slot);
+        for line in lines {
+            log::info!("{line}");
+        }
+        let names = self.pads.names();
+        if names != self.seen {
+            self.seen = names.clone();
+            log::info!("gamepads: {names:?}");
+        }
     }
 
     pub fn feed_key<A: Copy + PartialEq>(
@@ -47,14 +117,34 @@ impl AndroidPadInput {
             keycode,
             event.state == ElementState::Pressed,
         );
-        let lines = self.pads.drain_players(players, slot);
-        for line in lines {
-            log::info!("{line}");
-        }
-        let names = self.pads.names();
-        if names != self.seen {
-            self.seen = names.clone();
-            log::info!("gamepads: {names:?}");
+        self.drain(players, slot);
+    }
+}
+
+#[cfg(target_os = "android")]
+fn install_axis_sink(app: &winit::platform::android::activity::AndroidApp, queue: &PadAxisQueue) {
+    *PAD_AXIS_QUEUE.lock().unwrap() = Some(Arc::clone(queue));
+    let vm = unsafe { jni::JavaVM::from_raw(app.vm_as_ptr().cast()) };
+    let result = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+        let activity =
+            unsafe { jni::objects::JObject::from_raw(env, app.activity_as_ptr().cast()) };
+        let class = env.get_object_class(&activity)?;
+        let name = JNIString::from("onPadAxis");
+        let sig = JNIString::from("(IIF)V");
+        let method = unsafe {
+            jni::NativeMethod::from_raw_parts(
+                &name,
+                &sig,
+                Java_org_glasswork_pads_GlassworkActivity_onPadAxis as *mut std::ffi::c_void,
+            )
+        };
+        unsafe { env.register_native_methods(class, &[method]) }?;
+        Ok(())
+    });
+    match result {
+        Ok(()) => log::info!("android pad axes registered on GlassworkActivity"),
+        Err(e) => {
+            log::warn!("no GlassworkActivity onPadAxis registration, sticks stay silent: {e:?}")
         }
     }
 }
@@ -117,6 +207,7 @@ mod tests {
         let mut input = AndroidPadInput {
             pads: AndroidPads::new(),
             seen: Vec::new(),
+            queue: Arc::new(Mutex::new(Vec::new())),
         };
         let device = winit::event::DeviceId::dummy();
         let mut players = vec![Controls::new(KeyMap::new().bind(
@@ -128,6 +219,51 @@ mod tests {
         assert!(players[0].held(Act::Fire));
         input.feed_key(&key_event(&device, 96, false), &mut players, 0);
         assert!(!players[0].held(Act::Fire));
+    }
+
+    #[test]
+    fn queued_motion_drives_controls_through_poll() {
+        use glasswork_core::keymap::KeyMap;
+        let mut input = AndroidPadInput {
+            pads: AndroidPads::new(),
+            seen: Vec::new(),
+            queue: Arc::new(Mutex::new(vec![(7, 12, 0.5), (7, 17, 0.25)])),
+        };
+        let mut players = vec![Controls::<Act>::new(KeyMap::new())];
+        let lines = input.poll(&mut players, 0);
+        assert!(
+            lines.iter().any(|l| l.contains("right_x 0.500")),
+            "{lines:?}"
+        );
+        assert!(
+            lines.iter().any(|l| l.contains("left_trigger 0.250")),
+            "{lines:?}"
+        );
+        assert!(
+            (players[0].look().x - 0.5).abs() < 0.1,
+            "{}",
+            players[0].look().x
+        );
+        assert_eq!(
+            players[0].pulled(glasswork_game::controls::Side::Left),
+            0.25
+        );
+    }
+
+    #[test]
+    fn feed_motion_queues_axis_events() {
+        let mut input = AndroidPadInput {
+            pads: AndroidPads::new(),
+            seen: Vec::new(),
+            queue: Arc::new(Mutex::new(Vec::new())),
+        };
+        input.feed_motion(3, 1, -0.5);
+        let mut players = vec![Controls::<Act>::new(KeyMap::new())];
+        let lines = input.poll(&mut players, 0);
+        assert!(
+            lines.iter().any(|l| l.contains("left_y -0.500")),
+            "{lines:?}"
+        );
     }
 
     #[test]

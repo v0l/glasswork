@@ -67,6 +67,15 @@ impl glasswork::winit_run::WindowApp for Window {
         width: f32,
         height: f32,
     ) -> glasswork::Painter {
+        if let Some(pads) = &mut self.mobile_pads {
+            let lines = pads.poll(
+                std::slice::from_mut(&mut self.app.controls),
+                App::pad_slot(),
+            );
+            for line in lines {
+                log::info!("{line}");
+            }
+        }
         self.app.look_stick(self.app.controls.look(), dt);
         let events = std::mem::take(&mut self.events);
         self.app.frame(r, &events, dt, width, height)
