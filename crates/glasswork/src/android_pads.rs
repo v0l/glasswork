@@ -170,15 +170,18 @@ fn install_axis_sink(app: &winit::platform::android::activity::AndroidApp, queue
 #[cfg(any(target_os = "android", test))]
 fn device_id_to_i32(device_id: &winit::event::DeviceId) -> i32 {
     let text = format!("{device_id:?}");
-    let start = text.find('(');
-    let end = text.rfind(')');
-    let id = start
-        .zip(end)
-        .and_then(|(start, end)| text.get(start + 1..end))
-        .and_then(|digits| digits.parse::<i32>().ok())
-        .unwrap_or(0);
+    let id = device_id_in(&text);
     log::debug!("pad device id debug {text:?} parsed {id}");
     id
+}
+
+#[cfg(any(target_os = "android", test))]
+fn device_id_in(text: &str) -> i32 {
+    text.rsplit('(')
+        .next()
+        .and_then(|tail| tail.split(')').next())
+        .and_then(|digits| digits.parse::<i32>().ok())
+        .unwrap_or(0)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -300,6 +303,13 @@ mod tests {
         push_axis(&input.queue, (1, 0, 0.5));
         assert_eq!(woken.load(Ordering::SeqCst), 1);
         assert_eq!(input.queue.lock().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn keys_and_axes_of_one_pad_share_its_device_id() {
+        assert_eq!(device_id_in("DeviceId(DeviceId(15))"), 15);
+        assert_eq!(device_id_in("DeviceId(DeviceId(-1))"), -1);
+        assert_eq!(device_id_in("DeviceId(7)"), 7);
     }
 
     #[test]
