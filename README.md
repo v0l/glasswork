@@ -44,7 +44,9 @@ A NativeActivity app gets composed text (emoji, CJK, swipe typing, autocorrect) 
 
 ## Android game pads
 
-Pad buttons and the D-pad reach `Controls` through winit. Sticks, analog triggers and the hat need the host Activity to be `org.glasswork.pads.GlassworkActivity` (a `NativeActivity` subclass that forwards joystick `MotionEvent` axes over JNI): `crates/glasswork/packaging/android/build_pad_dex.sh` compiles it to `classes.dex`, and both APK build scripts add that file. winit 0.30 drops joystick axes, so do not read the input queue beside winit.
+Pad buttons and the D-pad keys reach `Controls` through winit. Sticks, analog triggers and the hat need a GameActivity host: build winit with `android-game-activity`, depend on `androidx.games:games-activity:4.4.0` and use `org.glasswork.pads.GlassworkActivity` (`crates/glasswork/android`) as the activity. winit 0.30 drops joystick axes, so a NativeActivity app gets none.
+
+`GRADLE=/path/to/gradle bash crates/glasswork/packaging/android/build_games_demo.sh` builds the games demo this way (Gradle 8.9 or newer).
 
 ## Firmware demo
 

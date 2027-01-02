@@ -14,6 +14,10 @@ type PadAxisQueue = Arc<Mutex<Vec<(i32, i32, f32)>>>;
 
 static PAD_AXIS_QUEUE: Mutex<Option<PadAxisQueue>> = Mutex::new(None);
 
+type PadWaker = Arc<dyn Fn() + Send + Sync>;
+
+static PAD_WAKER: Mutex<Option<PadWaker>> = Mutex::new(None);
+
 #[unsafe(no_mangle)]
 extern "C" fn Java_org_glasswork_pads_GlassworkActivity_onPadAxis(
     _env: *mut std::ffi::c_void,
@@ -25,8 +29,16 @@ extern "C" fn Java_org_glasswork_pads_GlassworkActivity_onPadAxis(
     let Some(queue) = PAD_AXIS_QUEUE.lock().ok().and_then(|q| q.clone()) else {
         return;
     };
+    push_axis(&queue, (device_id, axis, value));
+}
+
+fn push_axis(queue: &PadAxisQueue, sample: (i32, i32, f32)) {
     if let Ok(mut items) = queue.lock() {
-        items.push((device_id, axis, value));
+        items.push(sample);
+    }
+    let waker = PAD_WAKER.lock().ok().and_then(|w| w.clone());
+    if let Some(wake) = waker {
+        wake();
     }
 }
 
@@ -49,6 +61,12 @@ impl AndroidPadInput {
             seen: Vec::new(),
             queue,
         })
+    }
+
+    pub fn wake_with(&self, waker: Arc<dyn Fn() + Send + Sync>) {
+        if let Ok(mut current) = PAD_WAKER.lock() {
+            *current = Some(waker);
+        }
     }
 
     pub fn feed_motion(&mut self, device_id: i32, axis: i32, value: f32) {
@@ -264,6 +282,24 @@ mod tests {
             lines.iter().any(|l| l.contains("left_y -0.500")),
             "{lines:?}"
         );
+    }
+
+    #[test]
+    fn a_queued_axis_wakes_the_idle_window() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let woken = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&woken);
+        let input = AndroidPadInput {
+            pads: AndroidPads::new(),
+            seen: Vec::new(),
+            queue: Arc::new(Mutex::new(Vec::new())),
+        };
+        input.wake_with(Arc::new(move || {
+            count.fetch_add(1, Ordering::SeqCst);
+        }));
+        push_axis(&input.queue, (1, 0, 0.5));
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+        assert_eq!(input.queue.lock().unwrap().len(), 1);
     }
 
     #[test]

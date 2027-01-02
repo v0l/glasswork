@@ -455,9 +455,11 @@ impl<A: WindowApp> Runner<A> {
         #[cfg(target_os = "android")]
         {
             use winit::platform::android::ActiveEventLoopExtAndroid;
-            self.app.set_pads(
-                crate::android_pads::AndroidPadInput::attach(el.android_app()).map(Box::new),
-            );
+            let pads = crate::android_pads::AndroidPadInput::attach(el.android_app());
+            if let Some(pads) = &pads {
+                pads.wake_with(wake_window(&window));
+            }
+            self.app.set_pads(pads.map(Box::new));
         }
         #[cfg(target_os = "ios")]
         self.app
