@@ -366,6 +366,41 @@ mod tests {
     }
 
     #[test]
+    fn recorded_motion_event_frames_drive_sticks_triggers_and_hat() {
+        let frames: [(i32, f32); 10] = [
+            (0, -1.0),
+            (1, 0.5),
+            (11, -0.25),
+            (12, 0.75),
+            (13, -0.125),
+            (14, 0.5),
+            (15, 1.0),
+            (16, -1.0),
+            (17, 0.4),
+            (18, 1.5),
+        ];
+        let expected = vec![
+            PadEvent::Axis(PadAxis::LeftX, -1.0),
+            PadEvent::Axis(PadAxis::LeftY, 0.5),
+            PadEvent::Axis(PadAxis::LeftTrigger, 0.0),
+            PadEvent::Axis(PadAxis::RightX, 0.75),
+            PadEvent::Axis(PadAxis::RightY, -0.125),
+            PadEvent::Axis(PadAxis::RightTrigger, 0.5),
+            PadEvent::Button(PadButton::DpadRight, true),
+            PadEvent::Button(PadButton::DpadLeft, false),
+            PadEvent::Button(PadButton::DpadUp, true),
+            PadEvent::Button(PadButton::DpadDown, false),
+            PadEvent::Axis(PadAxis::LeftTrigger, 0.4),
+            PadEvent::Axis(PadAxis::RightTrigger, 1.0),
+        ];
+        let mut got = Vec::new();
+        for (axis, value) in frames {
+            got.extend(android_motion_event(axis, value));
+        }
+        assert_eq!(got, expected);
+    }
+
+    #[test]
     fn ios_buttons_follow_gamecontroller_order() {
         assert_eq!(
             ios_button(IosButtonKind::ButtonA, true),

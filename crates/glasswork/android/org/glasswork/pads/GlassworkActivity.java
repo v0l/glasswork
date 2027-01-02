@@ -1,6 +1,7 @@
 package org.glasswork.pads;
 
 import android.app.NativeActivity;
+import android.util.Log;
 import android.view.InputDevice;
 import android.view.MotionEvent;
 
@@ -9,13 +10,24 @@ public class GlassworkActivity extends NativeActivity {
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event) {
+        Log.i("GlassworkActivity", "generic motion source=" + event.getSource() + " action=" + event.getAction());
+        return dispatchPadMotion(event) || super.dispatchGenericMotionEvent(event);
+    }
+
+    @Override
+    public boolean dispatchTouchEvent(MotionEvent event) {
+        return dispatchPadMotion(event) || super.dispatchTouchEvent(event);
+    }
+
+    private boolean dispatchPadMotion(MotionEvent event) {
         if ((event.getSource() & InputDevice.SOURCE_JOYSTICK) != 0) {
             int deviceId = event.getDeviceId();
             for (int axis : AXES) {
                 onPadAxis(deviceId, axis, event.getAxisValue(axis));
             }
+            return true;
         }
-        return super.dispatchGenericMotionEvent(event);
+        return false;
     }
 
     private native void onPadAxis(int deviceId, int axis, float value);
